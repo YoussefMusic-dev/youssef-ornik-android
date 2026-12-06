@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">نظام إدارة الأورنيك</string>
+    <string name="splash_title">نظام إدارة الأورنيك</string>
+    <string name="splash_subtitle">جارٍ تجهيز قاعدة البيانات على هذا الجهاز…</string>
+</resources>
