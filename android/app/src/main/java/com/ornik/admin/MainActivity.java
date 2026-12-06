@@ -11,6 +11,7 @@ import android.provider.MediaStore;
 import android.util.Base64;
 import android.view.View;
 import android.webkit.JavascriptInterface;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -21,9 +22,11 @@ import android.widget.Toast;
 import androidx.webkit.WebViewAssetLoader;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -31,18 +34,22 @@ import java.util.Map;
  * غلاف أندرويد لواجهة نظام إدارة الأورنيك.
  *
  * ملفات الواجهة (مجلد dist بعد البناء) مضمّنة داخل assets/www وتُقدَّم عبر
- * WebViewAssetLoader على الأصل https://appassets.androidplatform.net — أي أنها
- * تُقرأ من داخل الحزمة، لا من الشبكة، مع أنواع MIME صحيحة (وأهمها application/wasm
- * حتى تعمل قاعدة بيانات PostgreSQL المدمجة PGlite داخل الـ WebView).
+ * WebViewAssetLoader على الأصل https://appassets.androidplatform.net.
+ *
+ * جذر AssetManager هو مجلد assets نفسه، لذلك المسار
+ * /assets/www/index.html يقابله المفتاح www/index.html — وهذا التحويل في
+ * AssetPaths ومُختبر على JVM في android/tools/AssetPathsCheck.java.
  */
 public class MainActivity extends Activity {
 
     private static final String DOMAIN = "appassets.androidplatform.net";
     private static final String ORIGIN = "https://" + DOMAIN;
     private static final String START_URL = ORIGIN + "/assets/www/index.html";
+    private static final String ERROR_PAGE = "fallback/error.html";
 
     private WebView webView;
     private View splash;
+    private AssetManager assets;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -52,6 +59,7 @@ public class MainActivity extends Activity {
 
         webView = findViewById(R.id.webview);
         splash = findViewById(R.id.splash);
+        assets = getAssets();
 
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -68,10 +76,9 @@ public class MainActivity extends Activity {
         webView.setBackgroundColor(0xFF0F1115);
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
 
-        final AssetManager assets = getAssets();
         final WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
                 .setDomain(DOMAIN)
-                .addPathHandler("/assets/www/", new AssetPathHandler(assets))
+                .addPathHandler(AssetPaths.ASSETS_PREFIX, new WebAssetHandler(assets))
                 .build();
 
         webView.setWebViewClient(new WebViewClient() {
@@ -83,13 +90,27 @@ public class MainActivity extends Activity {
                     if (response != null) return response;
                 }
                 // لا اتصال بأي جهة خارجية: كل ما ليس من ملفات التطبيق يُرفض.
-                return forbidden();
+                return blocked();
             }
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri url = request.getUrl();
                 return url == null || !DOMAIN.equals(url.getHost());
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request != null && request.isForMainFrame()) {
+                    showErrorPage(view);
+                }
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
+                if (request != null && request.isForMainFrame()) {
+                    showErrorPage(view);
+                }
             }
         });
 
@@ -98,6 +119,27 @@ public class MainActivity extends Activity {
 
         // شبكة أمان: إن لم يصل إشعار الجهوزية من الواجهة، تُرفع شاشة التشغيل بعد 45 ثانية.
         webView.postDelayed(this::hideSplash, 45000);
+    }
+
+    /** شاشة خطأ عربية داخل التطبيق بدل صفحة خطأ المتصفح. */
+    private void showErrorPage(WebView view) {
+        try {
+            view.loadUrl(ORIGIN + "/assets/fallback/error.html");
+        } catch (Exception e) {
+            view.loadDataWithBaseURL(null, inlineErrorHtml(), "text/html", "utf-8", null);
+        }
+    }
+
+    private static String inlineErrorHtml() {
+        return "<!doctype html><html lang='ar' dir='rtl'><meta charset='utf-8'>"
+                + "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+                + "<body style='margin:0;background:#0f1115;color:#fff;font-family:sans-serif;display:flex;"
+                + "min-height:100vh;align-items:center;justify-content:center;text-align:center;padding:24px'>"
+                + "<div><h1 style='font-size:18px'>تعذر فتح التطبيق</h1>"
+                + "<p style='color:#94a3b8;font-size:14px'>حدث خطأ في تحميل ملفات التطبيق من داخل الجهاز.</p>"
+                + "<button onclick='location.replace(\"" + START_URL + "\")' style='margin-top:16px;padding:12px 20px;"
+                + "border:0;border-radius:10px;background:#2f6fed;color:#fff;font-size:14px'>إعادة المحاولة</button>"
+                + "</div></body></html>";
     }
 
     @Override
@@ -117,62 +159,61 @@ public class MainActivity extends Activity {
         });
     }
 
-    private static WebResourceResponse forbidden() {
+    private static WebResourceResponse blocked() {
         return new WebResourceResponse(
                 "text/plain", "utf-8", 403, "Forbidden",
                 new HashMap<String, String>(), new ByteArrayInputStream(new byte[0]));
     }
 
-    /** يقدّم ملفات assets/www مع نوع MIME صحيح لكل امتداد. */
-    private static class AssetPathHandler implements WebViewAssetLoader.PathHandler {
+    private static WebResourceResponse empty(int status, String reason) {
+        return new WebResourceResponse(
+                "text/plain", "utf-8", status, reason,
+                new HashMap<String, String>(), new ByteArrayInputStream(new byte[0]));
+    }
+
+    /**
+     * يقدّم ملفات الحزمة. لا يعيد 4xx أبداً لصفحات HTML: أي فشل في صفحة يتحول
+     * إلى شاشة الخطأ العربية حتى لا يظهر للمستخدم خطأ المتصفح.
+     */
+    private static class WebAssetHandler implements WebViewAssetLoader.PathHandler {
         private final AssetManager assets;
 
-        AssetPathHandler(AssetManager assets) {
+        WebAssetHandler(AssetManager assets) {
             this.assets = assets;
         }
 
         @Override
         public WebResourceResponse handle(String path) {
-            String relative = path.startsWith("/") ? path.substring(1) : path;
-            if (relative.isEmpty() || relative.endsWith("/")) {
-                relative = relative + "index.html";
+            String key = AssetPaths.toAssetKey(path);
+            if (key == null) {
+                return AssetPaths.isEntryPoint(path) ? errorPage() : empty(404, "Not Found");
             }
             try {
-                InputStream stream = assets.open(relative);
-                String mime = mimeOf(relative);
+                InputStream stream = assets.open(key);
+                String mime = AssetMime.forPath(key);
                 Map<String, String> headers = new HashMap<>();
                 headers.put("Cache-Control", "no-cache");
-                return new WebResourceResponse(mime, isText(mime) ? "utf-8" : null, 200, "OK", headers, stream);
+                return new WebResourceResponse(mime, AssetMime.isText(mime) ? "utf-8" : null, 200, "OK", headers, stream);
             } catch (IOException e) {
-                return new WebResourceResponse(
-                        "text/plain", "utf-8", 404, "Not Found",
-                        new HashMap<String, String>(), new ByteArrayInputStream(new byte[0]));
+                if (key.endsWith(".html")) {
+                    return errorPage();
+                }
+                return empty(404, "Not Found");
             }
         }
 
-        private static boolean isText(String mime) {
-            return mime.startsWith("text/") || mime.endsWith("json") || mime.endsWith("javascript")
-                    || mime.endsWith("xml") || mime.endsWith("svg+xml");
-        }
-
-        private static String mimeOf(String path) {
-            String p = path.toLowerCase();
-            if (p.endsWith(".html") || p.endsWith(".htm")) return "text/html";
-            if (p.endsWith(".js") || p.endsWith(".mjs")) return "text/javascript";
-            if (p.endsWith(".css")) return "text/css";
-            if (p.endsWith(".json")) return "application/json";
-            if (p.endsWith(".webmanifest")) return "application/manifest+json";
-            if (p.endsWith(".wasm")) return "application/wasm";
-            if (p.endsWith(".data")) return "application/octet-stream";
-            if (p.endsWith(".png")) return "image/png";
-            if (p.endsWith(".jpg") || p.endsWith(".jpeg")) return "image/jpeg";
-            if (p.endsWith(".svg")) return "image/svg+xml";
-            if (p.endsWith(".ttf")) return "font/ttf";
-            if (p.endsWith(".woff")) return "font/woff";
-            if (p.endsWith(".woff2")) return "font/woff2";
-            if (p.endsWith(".ico")) return "image/x-icon";
-            if (p.endsWith(".txt")) return "text/plain";
-            return "application/octet-stream";
+        /** صفحة الخطأ العربية من داخل الحزمة، بحالة 200 حتى تُعرض بدل صفحة المتصفح. */
+        private WebResourceResponse errorPage() {
+            try {
+                InputStream stream = assets.open(ERROR_PAGE);
+                Map<String, String> headers = new HashMap<>();
+                headers.put("Cache-Control", "no-cache");
+                return new WebResourceResponse("text/html", "utf-8", 200, "OK", headers, stream);
+            } catch (IOException e) {
+                byte[] body = inlineErrorHtml().getBytes(StandardCharsets.UTF_8);
+                return new WebResourceResponse("text/html", "utf-8", 200, "OK",
+                        new HashMap<String, String>(), new ByteArrayInputStream(body));
+            }
         }
     }
 

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>تعذر فتح التطبيق</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #0f1115; color: #fff; font-family: "Cairo", system-ui, sans-serif; }
+      .wrap { min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 28px; }
+      .card { max-width: 420px; text-align: center; }
+      .mark { width: 88px; height: 88px; margin: 0 auto 18px; border-radius: 20px; background: #161a22; display: flex; align-items: center; justify-content: center; }
+      .bars { display: flex; gap: 5px; }
+      .bars span { width: 7px; height: 34px; background: #fff; border-radius: 2px; }
+      .bars span.red { background: #e11d48; }
+      h1 { font-size: 19px; margin: 0 0 8px; }
+      p { color: #94a3b8; font-size: 14px; line-height: 1.7; margin: 0 0 20px; }
+      button { border: 0; border-radius: 12px; background: #2f6fed; color: #fff; font-size: 15px; font-family: inherit; padding: 13px 26px; }
+      .hint { margin-top: 18px; color: #64748b; font-size: 12px; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="card">
+        <div class="mark"><div class="bars"><span></span><span class="red"></span><span></span><span></span></div></div>
+        <h1>تعذر فتح التطبيق</h1>
+        <p>لم يتمكن التطبيق من تحميل ملفاته من داخل الجهاز. بياناتك لم تُمس، فهي محفوظة في قاعدة البيانات المحلية.</p>
+        <button onclick="location.replace('https://appassets.androidplatform.net/assets/www/index.html')">إعادة المحاولة</button>
+        <p class="hint">إذا تكرر الخطأ، أغلق التطبيق من قائمة التطبيقات ثم افتحه مرة أخرى.</p>
+      </div>
+    </div>
+  </body>
+</html>

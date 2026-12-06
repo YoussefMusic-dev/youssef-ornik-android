@@ -68,3 +68,33 @@ node scripts/apk-assets-test.mjs
 - شاشة التشغيل وزر الرجوع والأيقونة على الشاشة الرئيسية لم تُعاين على جهاز.
 - الجسر `saveFile` اختُبر بجسر مزيّف في المتصفح، لا مع MediaStore على جهاز.
 - العمل جُرّب في Chromium (نفس محرّك WebView) على نفس ملفات الحزمة.
+
+## ملاحظة عن جذر assets (خطأ الإصدار 1.0.0)
+
+الإصدار الأول أظهر صفحة خطأ WebView على الجهاز:
+`net::ERR_HTTP_RESPONSE_CODE_FAILURE` على `https://appassets.androidplatform.net/assets/www/index.html`.
+السبب: جذر `AssetManager` هو مجلد `app/src/main/assets` نفسه، بينما كان المعالج
+يفتح `assets/www/index.html` (بالبادئة `assets/`) فيفشل البحث ويعيد 404.
+اختبار المتصفح السابق لم يكشفه لأنه كان يقدّم الملفات من قرص فيه مجلد `assets/` فعلاً.
+
+الإصلاح:
+
+- `AssetPaths.toAssetKey()` يحوّل مسار URL إلى مفتاح صحيح: `/assets/www/index.html` ← `www/index.html`،
+  ويرفض `..`، ويعامل المسار بلا امتداد كمجلد.
+- المعالج مسجّل على البادئة `/assets/` ويستخدم `AssetPaths` و`AssetMime` (كلاهما بلا اعتماد على الأندرويد).
+- `android/tools/AssetPathsCheck.java` اختبار JVM حقيقي يشغّل نفس الكود، ويتحقق من المسار الظاهر في شاشة الخطأ،
+  ومن أن كل ملف في `assets/` يعود إلى نفسه، ويكتب خريطة URL → مفتاح يستخدمها مختبِر الحزمة.
+- أي فشل في صفحة HTML يعرض `assets/fallback/error.html` (عربية، بزر إعادة محاولة) بحالة 200،
+  بدل صفحة خطأ المتصفح، مع `onReceivedError` و`onReceivedHttpError` كخط دفاع ثانٍ.
+
+تشغيل الاختبار:
+
+```bash
+javac -encoding UTF-8 -d /tmp/assetcheck \
+  android/app/src/main/java/com/ornik/admin/AssetPaths.java \
+  android/app/src/main/java/com/ornik/admin/AssetMime.java \
+  android/tools/AssetPathsCheck.java
+java -cp /tmp/assetcheck AssetPathsCheck android/app/src/main/assets /tmp/asset-map.json
+```
+
+وهو أيضًا خطوة في `.github/workflows/android.yml` قبل بناء الـ APK.
